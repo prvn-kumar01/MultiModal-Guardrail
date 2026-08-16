@@ -1,0 +1,14 @@
+version: '3.8'
+
+services:
+  temporalshield-api:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./chroma_db:/app/chroma_db
+    env_file:
+      - .env
+    environment:
+      - CHROMA_PERSIST_DIR=/app/chroma_db
+    restart: unless-stopped

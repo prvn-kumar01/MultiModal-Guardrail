@@ -1,0 +1,14 @@
+fastapi
+uvicorn
+pydantic
+pydantic-settings
+groq
+langchain-groq
+langsmith
+chromadb
+llama-index
+sentence-transformers
+python-dotenv
+llama-index-vector-stores-chroma
+llama-index-embeddings-huggingface
+requests

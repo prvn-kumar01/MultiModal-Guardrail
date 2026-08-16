@@ -1,0 +1,33 @@
+# Virtual Environment
+.venv/
+omniguard/
+venv/
+
+# Environment variables
+.env
+
+# ChromaDB local data
+chroma_db/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# IDE
+.vscode/
+.idea/
+
+# Git
+.git/
+.gitignore
+
+# Docker
+Dockerfile
+docker-compose.yml
+
+# Tests
+tests/
+
+# OS
+Thumbs.db
+.DS_Store

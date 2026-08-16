@@ -1,0 +1,25 @@
+# Virtual Environment
+.venv/
+omniguard/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Environment variables (API keys!)
+.env
+
+# ChromaDB local data
+chroma_db/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store
