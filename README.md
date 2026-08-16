@@ -35,7 +35,7 @@ TemporalShield is a lightweight, API-driven Guardrail Microservice that sits bet
 
 ### 1. Clone & Setup
 ```bash
-git clone https://github.com/your-username/temporalshield.git
+git clone https://github.com/prvn-kumar01/temporalshield.git
 cd temporalshield
 
 # Create virtual environment
