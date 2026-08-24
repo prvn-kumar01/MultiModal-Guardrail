@@ -8,7 +8,10 @@ class EvaluationRequest(BaseModel):
 
 class EvaluationResponse(BaseModel):
     frame_id: str = Field(..., description="Unique identifier for the frame")
-    status: Literal["safe", "hallucinated"] = Field(..., description="Status of the evaluation")
-    tcs_score: float = Field(..., description="Temporal Consistency Score (0.0 to 1.0)")
-    reasoning: str = Field(..., description="Reasoning provided by the judge")
+    status: Literal["safe", "hallucinated"] = Field(..., description="Final evaluation status")
+    sfs_score: float = Field(..., description="Spatial Faithfulness Score (0.0 to 1.0) — does text match image?")
+    tcs_score: float = Field(..., description="Temporal Consistency Score (0.0 to 1.0) — is text consistent with history?")
+    combined_score: float = Field(..., description="Weighted combined score (0.0 to 1.0)")
+    spatial_reasoning: str = Field(..., description="Reasoning from the Spatial (Vision) Judge")
+    temporal_reasoning: str = Field(..., description="Reasoning from the Temporal (Text) Judge")
     processing_time_ms: int = Field(default=0, description="Processing time in milliseconds")

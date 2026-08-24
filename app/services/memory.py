@@ -59,16 +59,14 @@ class TemporalMemory:
             except Exception as e:
                 logger.error(f"Error deleting old frame {oldest_frame_id} from ChromaDB: {e}")
 
-    def get_recent_context(self) -> str:
-        """Retrieves all recent frames from the memory window to form context."""
+    def _get_chronological_context(self) -> str:
+        """Retrieves frames in chronological order from the current sliding window."""
         if not self.frame_history_keys:
-            return "No previous context available. This is the first frame."
+            return ""
             
         results = self.chroma_collection.get(ids=self.frame_history_keys, include=["documents"])
         if results and results["documents"]:
-            # Format context nicely
-            context_str = "Recent frames context (in chronological order):\n"
-            # ChromaDB doesn't guarantee order, so we map it
+            context_str = ""
             doc_map = {doc_id: doc for doc_id, doc in zip(results["ids"], results["documents"])}
             
             for f_id in self.frame_history_keys:
@@ -76,7 +74,73 @@ class TemporalMemory:
                     context_str += f"- Frame {f_id}: {doc_map[f_id]}\n"
             return context_str
             
-        return "No previous context available."
+        return ""
+
+    def get_recent_context(self, current_text: str = None) -> str:
+        """Retrieves hybrid context: chronological sliding window + semantic search.
+        
+        Args:
+            current_text: If provided, also performs semantic similarity search
+                         against the full history to find relevant past frames.
+        """
+        # Part 1: Chronological context (last N frames in order)
+        chrono_context = self._get_chronological_context()
+        
+        if chrono_context:
+            context = f"Recent frames context (in chronological order):\n{chrono_context}"
+        else:
+            return "No previous context available. This is the first frame."
+
+        # Part 2: Semantic similarity search (find historically relevant frames)
+        if current_text and self.chroma_collection.count() > 0:
+            try:
+                query_embedding = self.embed_model.get_text_embedding(current_text)
+                results = self.chroma_collection.query(
+                    query_embeddings=[query_embedding],
+                    n_results=min(3, self.chroma_collection.count()),
+                    include=["documents", "distances"]
+                )
+                if results and results["documents"] and results["documents"][0]:
+                    # Filter out frames already in chronological context
+                    semantic_frames = []
+                    for doc, doc_id in zip(results["documents"][0], results["ids"][0]):
+                        if doc_id not in self.frame_history_keys:
+                            semantic_frames.append(f"- {doc_id}: {doc}")
+                    
+                    if semantic_frames:
+                        context += f"\nSemantically similar past frames (outside current window):\n"
+                        context += "\n".join(semantic_frames) + "\n"
+            except Exception as e:
+                logger.warning(f"Semantic search failed (non-critical): {e}")
+
+        return context
+
+    def clear_memory(self):
+        """Resets the temporal memory and empties the ChromaDB collection."""
+        try:
+            if self.frame_history_keys:
+                self.chroma_collection.delete(ids=self.frame_history_keys)
+            self.frame_history_keys = []
+            logger.info("Temporal memory successfully cleared.")
+        except Exception as e:
+            logger.error(f"Error clearing temporal memory: {e}")
+            self.frame_history_keys = []
+
+    def get_frame_count(self) -> int:
+        """Returns the number of frames currently in memory."""
+        return len(self.frame_history_keys)
+
+    def get_stored_frames(self) -> list:
+        """Returns a list of currently stored frame IDs and their descriptions."""
+        if not self.frame_history_keys:
+            return []
+        try:
+            results = self.chroma_collection.get(ids=self.frame_history_keys, include=["documents"])
+            doc_map = {doc_id: doc for doc_id, doc in zip(results["ids"], results["documents"])} if results else {}
+            return [{"frame_id": f_id, "text": doc_map.get(f_id, "")} for f_id in self.frame_history_keys]
+        except Exception as e:
+            logger.error(f"Error fetching stored frames: {e}")
+            return []
 
 # Singleton instance to be used across the app
 memory_manager = TemporalMemory()
