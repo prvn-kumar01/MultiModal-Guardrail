@@ -3,7 +3,7 @@ import chromadb
 from app.core.config import settings
 from app.utils.logger import get_logger
 
-logger = get_logger("temporalshield.memory")
+logger = get_logger("multimodel_guardrail.memory")
 
 class TemporalMemory:
     def __init__(self):
@@ -14,7 +14,7 @@ class TemporalMemory:
         # Initialize ChromaDB persistent client
         os.makedirs(settings.chroma_persist_dir, exist_ok=True)
         self.db = chromadb.PersistentClient(path=settings.chroma_persist_dir)
-        self.collection_name = "temporalshield_frames"
+        self.collection_name = "multimodel_guardrail_frames"
         
         # Get or create collection
         self.chroma_collection = self.db.get_or_create_collection(self.collection_name)

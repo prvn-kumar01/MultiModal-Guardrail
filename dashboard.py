@@ -9,7 +9,7 @@ from plotly.subplots import make_subplots
 
 # --- Page Config ---
 st.set_page_config(
-    page_title="TemporalShield Dashboard",
+    page_title="MultiModel-Guardrail Dashboard",
     page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded"
@@ -342,7 +342,7 @@ def create_history_chart():
 #        SIDEBAR
 # ===========================
 with st.sidebar:
-    st.markdown("### 🛡️ TemporalShield v2.0")
+    st.markdown("### 🛡️ MultiModel-Guardrail v2.0")
     st.markdown('<div class="gradient-divider"></div>', unsafe_allow_html=True)
 
     # API Status
@@ -412,7 +412,7 @@ with st.sidebar:
 # ===========================
 
 # Hero Header
-st.markdown('<h1 class="hero-title">🛡️ TemporalShield Dashboard</h1>', unsafe_allow_html=True)
+st.markdown('<h1 class="hero-title">🛡️ MultiModel-Guardrail Dashboard</h1>', unsafe_allow_html=True)
 st.markdown('<p class="hero-subtitle">Dual-Judge Multimodal Guardrails — Spatial Faithfulness + Temporal Consistency</p>', unsafe_allow_html=True)
 
 # --- Metrics Row ---

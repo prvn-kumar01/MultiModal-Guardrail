@@ -25,8 +25,14 @@ __pycache__/
 Dockerfile
 docker-compose.yml
 
-# Tests
+# Tests & Cache
 tests/
+.pytest_cache/
+
+# CLI and Dev tools
+dashboard.py
+run_video_eval.py
+assets/
 
 # OS
 Thumbs.db

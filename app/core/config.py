@@ -6,7 +6,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     langchain_api_key: str = ""
     langchain_tracing_v2: str = "true"
-    langchain_project: str = "temporalshield"
+    langchain_project: str = "multimodel-guardrail"
     chroma_persist_dir: str = "./chroma_db"
     max_window_size: int = 5
 

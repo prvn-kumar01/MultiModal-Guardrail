@@ -10,7 +10,7 @@ from app.core.config import settings
 from google import genai
 from google.genai import types
 
-logger = get_logger("temporalshield.video_evaluator")
+logger = get_logger("multimodel_guardrail.video_evaluator")
 
 class VideoEvaluator:
     """
@@ -73,7 +73,7 @@ class VideoEvaluator:
         is_scene_changed: bool = False
     ) -> Dict[str, Any]:
         """
-        Evaluates a single video frame through the TemporalShield Guardrail.
+        Evaluates a single video frame through the MultiModel-Guardrail Guardrail.
         Resets temporal memory if a scene change occurred.
         """
         if is_scene_changed:

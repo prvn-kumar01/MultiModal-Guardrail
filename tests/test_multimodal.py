@@ -1,5 +1,5 @@
 """
-TemporalShield Multimodal Test Runner
+MultiModel-Guardrail Multimodal Test Runner
 
 Runs curated test cases against the API and reports accuracy.
 Requires the FastAPI server to be running on localhost:8000.
@@ -152,7 +152,7 @@ def run_temporal_sequence():
 
 
 def main():
-    print("\n" + "[TEST SUITE]" + " TemporalShield Multimodal Test Suite")
+    print("\n" + "[TEST SUITE]" + " MultiModel-Guardrail Multimodal Test Suite")
     print(f"  API: {API_URL}")
     print(f"  Fixtures: {FIXTURES_DIR}")
 
@@ -187,7 +187,7 @@ def main():
     print()
 
     if total_passed == total_tests and total_tests > 0:
-        print("  [SUCCESS] ALL TESTS PASSED! TemporalShield is working correctly.")
+        print("  [SUCCESS] ALL TESTS PASSED! MultiModel-Guardrail is working correctly.")
     elif total_tests > 0:
         print(f"  [WARNING] {total_tests - total_passed} test(s) failed. Review results above.")
     print()

@@ -1,5 +1,5 @@
 """
-TemporalShield Basic Pipeline Test (v2 — with real test images)
+MultiModel-Guardrail Basic Pipeline Test (v2 — with real test images)
 
 A quick smoke test that sends 3 frames through the API using real images.
 Requires the FastAPI server to be running on localhost:8000.
@@ -48,7 +48,7 @@ def test_pipeline():
         },
     ]
 
-    print("[START] Starting TemporalShield Pipeline Test (v2 - Multimodal)...\n")
+    print("[START] Starting MultiModel-Guardrail Pipeline Test (v2 - Multimodal)...\n")
 
     for frame in frames:
         print(f"--- Sending {frame['frame_id']} ---")

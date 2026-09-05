@@ -6,10 +6,10 @@ from app.services.memory import memory_manager
 from app.services.evaluator import evaluator_service
 from app.utils.logger import get_logger
 
-logger = get_logger("temporalshield.api")
+logger = get_logger("multimodel_guardrail.api")
 
 app = FastAPI(
-    title="TemporalShield API",
+    title="MultiModel-Guardrail API",
     description="Real-Time Multimodal Guardrails & Evals — Dual Judge (Spatial + Temporal)",
     version="2.0.0"
 )
@@ -18,7 +18,7 @@ app = FastAPI(
 async def health_check():
     return {
         "status": "healthy",
-        "project": "TemporalShield",
+        "project": "MultiModel-Guardrail",
         "version": "2.0.0",
         "judges": {
             "spatial": settings.gemini_vision_model,

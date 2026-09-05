@@ -1,4 +1,4 @@
-# TemporalShield Dependencies (Pinned versions for reproducibility)
+# MultiModel-Guardrail Dependencies (Pinned versions for reproducibility)
 fastapi==0.115.0
 uvicorn==0.30.6
 pydantic==2.12.5

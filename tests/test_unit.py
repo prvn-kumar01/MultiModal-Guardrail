@@ -1,5 +1,5 @@
 """
-TemporalShield Unit Tests — No running server needed.
+MultiModel-Guardrail Unit Tests — No running server needed.
 
 Tests the core evaluation logic:
 - Hard Veto Gate (SFS < 0.5 = instant reject)

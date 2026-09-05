@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.schemas import EvaluationResponse
 from app.utils.logger import get_logger
 
-logger = get_logger("temporalshield.evaluator")
+logger = get_logger("multimodel_guardrail.evaluator")
 
 def _extract_json(content: str) -> str:
     """Extracts JSON string from markdown code blocks if present."""
@@ -25,7 +25,7 @@ def _extract_json(content: str) -> str:
 #  TEMPORAL JUDGE — Text-only, compares against sliding window
 # ─────────────────────────────────────────────────────────────
 TEMPORAL_SYSTEM_PROMPT = """
-You are TemporalShield's Temporal Judge. Your job is to detect Temporal Hallucinations.
+You are MultiModel-Guardrail's Temporal Judge. Your job is to detect Temporal Hallucinations.
 A temporal hallucination occurs when a VLM describes something in the current frame that is physically impossible or highly inconsistent based on the recent past frames.
 
 Instructions:
@@ -51,7 +51,7 @@ Do NOT output anything other than valid JSON. No markdown formatting, just the r
 #  SPATIAL JUDGE — Vision model, verifies text matches image
 # ─────────────────────────────────────────────────────────────
 SPATIAL_SYSTEM_PROMPT = """
-You are TemporalShield's Spatial Faithfulness Judge. Your job is to verify whether a text description accurately matches the content of an image.
+You are MultiModel-Guardrail's Spatial Faithfulness Judge. Your job is to verify whether a text description accurately matches the content of an image.
 
 Instructions:
 1. Carefully examine the provided image.
@@ -216,7 +216,7 @@ class EvaluatorService:
     # ─────────────────────────────────────────────────────
     #  COMBINED EVALUATION (runs both judges in parallel)
     # ─────────────────────────────────────────────────────
-    @traceable(run_type="chain", name="temporalshield_evaluator")
+    @traceable(run_type="chain", name="multimodel_guardrail_evaluator")
     async def evaluate(
         self,
         frame_id: str,

@@ -1,4 +1,4 @@
-# 🛡️ TemporalShield: Real-Time Multimodal Guardrails & Evals
+# 🛡️ MultiModel-Guardrail: Real-Time Multimodal Guardrails & Evals
 
 [![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.141+-green.svg)](https://fastapi.tiangolo.com/)
@@ -7,13 +7,13 @@
 
 > **Real-Time Dual-Judge Multimodal Guardrails & Temporal Hallucination Interceptor for Vision-Language Models (VLMs).**
 
-TemporalShield is a lightweight, API-driven Guardrail Microservice that sits between your Vision-Language Model and downstream applications. It uses a **Dual-Judge System** — a **Spatial Judge** (vision model) verifies text matches the image, while a **Temporal Judge** (text LLM) checks consistency against a **sliding window of recent frames** (Vector Memory). Both judges run in parallel for real-time evaluation.
+MultiModel-Guardrail is a lightweight, API-driven Guardrail Microservice that sits between your Vision-Language Model and downstream applications. It uses a **Dual-Judge System** — a **Spatial Judge** (vision model) verifies text matches the image, while a **Temporal Judge** (text LLM) checks consistency against a **sliding window of recent frames** (Vector Memory). Both judges run in parallel for real-time evaluation.
 
 ---
 
 ## 🏗️ Architecture
 
-![TemporalShield Architecture](assets/architecture.jpg)
+![MultiModel-Guardrail Architecture](assets/architecture.jpg)
 
 **Dual-Judge Data Flow:**
 1. **Video Stream** → Frames extracted at intervals
@@ -37,8 +37,8 @@ TemporalShield is a lightweight, API-driven Guardrail Microservice that sits bet
 
 ### 1. Clone & Setup
 ```bash
-git clone https://github.com/prvn-kumar01/temporalshield.git
-cd temporalshield
+git clone https://github.com/prvn-kumar01/MultiModel-Guardrail.git
+cd MultiModel-Guardrail
 
 # Create virtual environment
 uv venv .venv
@@ -60,7 +60,7 @@ GROQ_API_KEY="gsk_your_groq_api_key_here"
 # Optional (for LangSmith tracing)
 LANGCHAIN_TRACING_V2="true"
 LANGCHAIN_API_KEY="lsv2_your_langsmith_key_here"
-LANGCHAIN_PROJECT="temporalshield"
+LANGCHAIN_PROJECT="multimodel-guardrail"
 
 # Vector DB
 CHROMA_PERSIST_DIR="./chroma_db"
@@ -109,7 +109,7 @@ GET /health
 ```json
 {
   "status": "healthy",
-  "project": "TemporalShield",
+  "project": "MultiModel-Guardrail",
   "version": "2.0.0",
   "judges": {
     "spatial": "llama-3.2-11b-vision-preview",
@@ -197,7 +197,7 @@ Both judges run in **parallel** via `asyncio.gather()` for minimal latency.
 
 ## 🧪 Test Suite
 
-TemporalShield includes a curated test dataset with real images for predictable results:
+MultiModel-Guardrail includes a curated test dataset with real images for predictable results:
 
 ```
 tests/
@@ -235,7 +235,7 @@ tests/
 ## 📁 Project Structure
 
 ```
-temporalshield/
+MultiModel-Guardrail/
 ├── .env                    # API Keys & Config
 ├── .gitignore              # Git ignore rules
 ├── .dockerignore           # Docker ignore rules
@@ -288,7 +288,7 @@ When configured, every `/evaluate` call is traced in LangSmith showing:
 - Latency breakdown per judge
 - Token usage
 
-Visit [smith.langchain.com](https://smith.langchain.com/) → Project "temporalshield" to view traces.
+Visit [smith.langchain.com](https://smith.langchain.com/) → Project "multimodel-guardrail" to view traces.
 
 ---
 

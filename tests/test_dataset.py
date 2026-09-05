@@ -1,5 +1,5 @@
 """
-Curated test dataset for TemporalShield multimodal evaluation.
+Curated test dataset for MultiModel-Guardrail multimodal evaluation.
 
 Each test case contains:
 - frame_id: unique identifier

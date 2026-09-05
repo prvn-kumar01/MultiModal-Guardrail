@@ -1,5 +1,5 @@
 """
-TemporalShield Real-Time Video Evaluation CLI
+MultiModel-Guardrail Real-Time Video Evaluation CLI
 
 Usage:
     python run_video_eval.py --video sample.mp4 --interval 1.0 --max-frames 10
@@ -19,11 +19,11 @@ from app.services.video_evaluator import video_evaluator_service
 from app.services.memory import memory_manager
 from app.utils.logger import get_logger
 
-logger = get_logger("temporalshield.cli")
+logger = get_logger("multimodel_guardrail.cli")
 
 def print_banner():
     print("=" * 80)
-    print("  🛡️  TEMPORALSHIELD REAL-TIME VIDEO GUARDRAIL EVALUATOR")
+    print("  🛡️  MULTIMODEL-GUARDRAIL REAL-TIME VIDEO GUARDRAIL EVALUATOR")
     print("=" * 80)
 
 def frame_callback(result):
