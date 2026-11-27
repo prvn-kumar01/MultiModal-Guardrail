@@ -1,8 +1,11 @@
 version: '3.8'
 
 services:
-  multimodel-guardrail-api:
-    build: .
+  multimodel-guardrail:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: multimodel-guardrail-app
     ports:
       - "8000:8000"
     volumes:

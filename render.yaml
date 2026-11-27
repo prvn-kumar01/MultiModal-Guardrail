@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: multimodel-guardrail
+    runtime: docker
+    plan: free
+    region: oregon
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: CHROMA_PERSIST_DIR
+        value: ./chroma_db
+      - key: LANGCHAIN_TRACING_V2
+        value: "false"

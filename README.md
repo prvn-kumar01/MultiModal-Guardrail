@@ -67,7 +67,7 @@ CHROMA_PERSIST_DIR="./chroma_db"
 MAX_WINDOW_SIZE="5"
 
 # Model Configuration
-GROQ_VISION_MODEL="llama-3.2-11b-vision-preview"
+GEMINI_VISION_MODEL="gemini-2.5-flash"
 GROQ_TEXT_MODEL="llama-3.3-70b-versatile"
 
 # Scoring Weights
@@ -76,17 +76,24 @@ TEMPORAL_WEIGHT="0.6"
 COMBINED_THRESHOLD="0.7"
 ```
 
-### 3. Run the Server
+### 3. Run the Backend API
 ```bash
 uvicorn app.main:app --reload
 ```
 Server starts at `http://127.0.0.1:8000`
 
-### 4. Run the Dashboard (Streamlit)
+### 4. Run the Modern React Dashboard (Recommended)
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Dashboard opens at `http://localhost:5173`
+
+*(Optional) Alternatively, run the legacy Streamlit dashboard:*
 ```bash
 streamlit run dashboard.py
 ```
-Dashboard opens at `http://localhost:8501`
 
 ### 5. Run Tests
 ```bash
