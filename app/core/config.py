@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     spatial_weight: float = 0.4
     temporal_weight: float = 0.6
     combined_threshold: float = 0.7
+    veto_threshold: float = 0.5
+    max_history_items: int = 200
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 

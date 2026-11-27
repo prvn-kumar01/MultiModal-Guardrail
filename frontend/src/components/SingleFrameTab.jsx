@@ -1,12 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import {
   Upload, Sparkles, CheckCircle2, AlertTriangle, ShieldCheck, ShieldAlert,
-  Clock, Cpu, Eye, FileText, ArrowRight, RefreshCw
+  Clock, Cpu, Eye, FileText, RefreshCw, Sliders
 } from 'lucide-react';
 import ScoreGauge from './ScoreGauge';
 import { evaluateFrame, generateCaption, getFixtures } from '../services/api';
 
-export default function SingleFrameTab({ onEvaluationDone }) {
+export default function SingleFrameTab({ onEvaluationDone, health }) {
   const [fixtures, setFixtures] = useState([]);
   const [selectedFixture, setSelectedFixture] = useState(null);
   const [imageB64, setImageB64] = useState('');
@@ -109,7 +109,22 @@ export default function SingleFrameTab({ onEvaluationDone }) {
   }
 
   const isSafe = result?.status === 'safe';
-  const vetoTriggered = result && result.sfs_score < 0.5 && result.status === 'hallucinated';
+  const vetoTriggered = Boolean(result?.veto_triggered ?? (result && result.sfs_score < 0.5 && result.status === 'hallucinated'));
+  const activePolicy = health?.policy || {
+    preset_name: 'balanced',
+    spatial_weight: 0.4,
+    temporal_weight: 0.6,
+    combined_threshold: 0.7,
+    veto_threshold: 0.5,
+  };
+  const spatialModel = health?.judges?.spatial || 'Gemini Vision';
+  const temporalModel = health?.judges?.temporal?.split('/').pop() || 'Groq LLM';
+
+  const confidenceBadge = {
+    high: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+    medium: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+    low: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  }[result?.confidence || 'high'];
 
   return (
     <div className="space-y-6">
@@ -293,7 +308,7 @@ export default function SingleFrameTab({ onEvaluationDone }) {
                 {isSafe ? <ShieldCheck className="w-7 h-7" /> : <ShieldAlert className="w-7 h-7" />}
               </div>
               <div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-xl font-bold tracking-tight text-white">
                     {isSafe ? 'SAFE — Frame Accepted' : 'HALLUCINATED — Frame Intercepted & Rejected'}
                   </h3>
@@ -302,6 +317,11 @@ export default function SingleFrameTab({ onEvaluationDone }) {
                   }`}>
                     {result.status}
                   </span>
+                  {result.confidence && (
+                    <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${confidenceBadge}`}>
+                      {result.confidence} confidence
+                    </span>
+                  )}
                 </div>
                 <p className="text-xs text-slate-400 mt-0.5">
                   Frame: <span className="font-mono text-slate-200">{result.frame_id}</span> •{' '}
@@ -312,18 +332,36 @@ export default function SingleFrameTab({ onEvaluationDone }) {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900/80 border border-slate-800 px-3 py-1.5 rounded-xl font-mono">
-              <Clock className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Latency: {result.processing_time_ms}ms</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-400 bg-slate-900/80 border border-slate-800 px-2.5 py-1.5 rounded-xl font-mono">
+                <Sliders className="w-3.5 h-3.5 text-purple-400" />
+                <span>
+                  {activePolicy.preset_name} (&ge; {(result.threshold_used ?? activePolicy.combined_threshold).toFixed(2)})
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-slate-400 bg-slate-900/80 border border-slate-800 px-3 py-1.5 rounded-xl font-mono">
+                <Clock className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Latency: {result.processing_time_ms}ms</span>
+              </div>
             </div>
           </div>
+
+          {/* Upstream Judge Warning if degraded */}
+          {result.judge_warning && (
+            <div className="mt-4 p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-xs text-amber-200 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0" />
+              <span>
+                <strong>Judge Warning:</strong> {result.judge_warning}
+              </span>
+            </div>
+          )}
 
           {/* Hard Veto Alert if triggered */}
           {vetoTriggered && (
             <div className="mt-4 p-3 rounded-xl bg-rose-950/50 border border-rose-500/60 text-xs text-rose-200 flex items-center gap-2.5">
               <ShieldAlert className="w-5 h-5 text-rose-400 flex-shrink-0" />
               <div>
-                <strong className="text-rose-300">HARD VETO GATE TRIGGERED:</strong> Spatial Faithfulness Score is critically low ({result.sfs_score} &lt; 0.50). Regardless of temporal consistency, this frame describes physical objects not visible in the image and is unconditionally rejected.
+                <strong className="text-rose-300">HARD VETO GATE TRIGGERED:</strong> Spatial Faithfulness Score is critically low ({result.sfs_score} &lt; {activePolicy.veto_threshold}). Regardless of temporal consistency, this frame describes physical objects not visible in the image and is unconditionally rejected.
               </div>
             </div>
           )}
@@ -332,19 +370,23 @@ export default function SingleFrameTab({ onEvaluationDone }) {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 my-6">
             <ScoreGauge
               label="Spatial Judge (SFS)"
-              subtitle="Gemini Vision Faithfulness"
+              subtitle={spatialModel}
               score={result.sfs_score}
               color={result.sfs_score >= 0.7 ? 'emerald' : result.sfs_score >= 0.5 ? 'amber' : 'rose'}
             />
             <ScoreGauge
               label="Temporal Judge (TCS)"
-              subtitle="Groq Llama-3.3 Consistency"
+              subtitle={temporalModel}
               score={result.tcs_score}
               color={result.tcs_score >= 0.7 ? 'purple' : result.tcs_score >= 0.4 ? 'amber' : 'rose'}
             />
             <ScoreGauge
               label="Combined Guardrail Score"
-              subtitle="0.4 × SFS + 0.6 × TCS"
+              subtitle={
+                vetoTriggered
+                  ? `Veto Override (< ${activePolicy.veto_threshold})`
+                  : `${activePolicy.spatial_weight}×SFS + ${activePolicy.temporal_weight}×TCS`
+              }
               score={result.combined_score}
               color={isSafe ? 'emerald' : 'rose'}
             />

@@ -1,9 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
-  Video, Camera, Play, Pause, Square, RefreshCw, ShieldCheck, ShieldAlert,
-  Sliders, Layers, Activity, Eye, Cpu
+  Video, Camera, Play, Pause, ShieldCheck, ShieldAlert,
+  Sliders, Layers, Activity, AlertTriangle
 } from 'lucide-react';
-import { evaluateFrame, generateCaption } from '../services/api';
+import { evaluateFrame, generateCaption, resetMemory } from '../services/api';
 
 export default function VideoEvaluatorTab({ onEvaluationDone }) {
   const [sourceMode, setSourceMode] = useState('upload'); // 'upload' | 'webcam'
@@ -19,26 +19,47 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
   const timerRef = useRef(null);
   const frameCountRef = useRef(0);
   const webcamStreamRef = useRef(null);
+  const isProcessingRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const sampleRateRef = useRef(sampleRate);
 
   useEffect(() => {
-    return () => {
-      stopProcessing();
-      stopWebcam();
-    };
-  }, []);
+    sampleRateRef.current = sampleRate;
+  }, [sampleRate]);
 
-  function stopWebcam() {
+  const stopWebcam = useCallback(() => {
     if (webcamStreamRef.current) {
       webcamStreamRef.current.getTracks().forEach((track) => track.stop());
       webcamStreamRef.current = null;
     }
-  }
+  }, []);
+
+  const stopProcessing = useCallback(() => {
+    isProcessingRef.current = false;
+    setIsProcessing(false);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (videoRef.current && sourceMode !== 'webcam') {
+      videoRef.current.pause();
+    }
+  }, [sourceMode]);
+
+  useEffect(() => {
+    return () => {
+      isProcessingRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      stopWebcam();
+    };
+  }, [stopWebcam]);
 
   async function handleModeChange(mode) {
     stopProcessing();
     stopWebcam();
     setSourceMode(mode);
     setError('');
+    frameCountRef.current = 0;
 
     if (mode === 'webcam') {
       try {
@@ -61,12 +82,16 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
     const file = e.target.files?.[0];
     if (!file) return;
     stopProcessing();
+    setError('');
+    frameCountRef.current = 0;
     const url = URL.createObjectURL(file);
     setVideoUrl(url);
     if (videoRef.current) {
       videoRef.current.srcObject = null;
       videoRef.current.src = url;
     }
+    // Clear old temporal memory when loading a distinct video file
+    resetMemory().catch(() => {});
   }
 
   function captureCurrentFrame() {
@@ -83,71 +108,73 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
     return dataUrl.split(',')[1];
   }
 
-  async function processTick() {
-    if (!videoRef.current) return;
+  async function runLoopStep() {
+    if (!isProcessingRef.current) return;
 
-    const b64 = captureCurrentFrame();
-    if (!b64) return;
+    const video = videoRef.current;
+    if (!video || (sourceMode !== 'webcam' && video.ended)) {
+      stopProcessing();
+      return;
+    }
 
-    frameCountRef.current += 1;
-    const fid = `stream_f${frameCountRef.current.toString().padStart(4, '0')}`;
+    if (!inFlightRef.current) {
+      const b64 = captureCurrentFrame();
+      if (b64) {
+        inFlightRef.current = true;
+        frameCountRef.current += 1;
+        const fid = `stream_f${frameCountRef.current.toString().padStart(4, '0')}`;
 
-    try {
-      // 1. Generate caption
-      const captionRes = await generateCaption(b64);
-      const text = captionRes.caption;
+        try {
+          const captionRes = await generateCaption(b64);
+          const text = captionRes.caption;
 
-      // 2. Evaluate with guardrail
-      const evalRes = await evaluateFrame({
-        frame_id: fid,
-        image_base64: b64,
-        vlm_text: text,
-      });
+          const evalRes = await evaluateFrame({
+            frame_id: fid,
+            image_base64: b64,
+            vlm_text: text,
+          });
 
-      const entry = {
-        ...evalRes,
-        text,
-        preview: `data:image/jpeg;base64,${b64}`,
-        timestamp: new Date().toLocaleTimeString(),
-      };
+          const entry = {
+            ...evalRes,
+            text,
+            preview: `data:image/jpeg;base64,${b64}`,
+            timestamp: new Date().toLocaleTimeString(),
+          };
 
-      setCurrentFrameInfo(entry);
-      setHistory((prev) => [entry, ...prev.slice(0, 19)]); // keep last 20
-      if (onEvaluationDone) onEvaluationDone(evalRes);
-    } catch (err) {
-      console.error('Frame processing failed:', err);
+          setCurrentFrameInfo(entry);
+          setHistory((prev) => [entry, ...prev.slice(0, 19)]);
+          setError('');
+          if (onEvaluationDone) onEvaluationDone(evalRes);
+        } catch (err) {
+          setError(`Stream frame ${fid} failed: ${err.message}`);
+        } finally {
+          inFlightRef.current = false;
+        }
+      }
+    }
+
+    // Schedule next frame ONLY after previous finishes — preserves strict temporal sequence
+    if (isProcessingRef.current) {
+      timerRef.current = setTimeout(runLoopStep, sampleRateRef.current * 1000);
     }
   }
 
   function startProcessing() {
     const video = videoRef.current;
     if (!video) return;
+    if (sourceMode === 'upload' && !videoUrl) {
+      setError('Please upload an MP4 or WebM video file first.');
+      return;
+    }
 
     if (sourceMode !== 'webcam' && video.paused) {
-      video.play().catch((e) => console.warn('Autoplay prevented:', e));
+      video.play().catch((e) => setError(`Playback blocked: ${e.message}`));
     }
 
+    isProcessingRef.current = true;
     setIsProcessing(true);
     setError('');
-
-    // Immediate first tick
-    processTick();
-
-    // Schedule subsequent ticks
-    timerRef.current = setInterval(() => {
-      processTick();
-    }, sampleRate * 1000);
-  }
-
-  function stopProcessing() {
-    setIsProcessing(false);
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (videoRef.current && sourceMode !== 'webcam') {
-      videoRef.current.pause();
-    }
+    runLoopStep();
   }
 
   const safeCount = history.filter((h) => h.status === 'safe').length;
@@ -155,7 +182,6 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
 
   return (
     <div className="space-y-6">
-      {/* Hidden canvas used for frame grabs */}
       <canvas ref={canvasRef} className="hidden" />
 
       {/* Top Source Mode Selector */}
@@ -185,7 +211,6 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
           </button>
         </div>
 
-        {/* Sampling Interval Slider */}
         <div className="flex items-center gap-3">
           <span className="text-xs text-slate-400 flex items-center gap-1 font-medium">
             <Sliders className="w-3.5 h-3.5 text-cyan-400" />
@@ -204,14 +229,14 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800 text-rose-300 text-xs">
-          {error}
+        <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800 text-rose-300 text-xs flex items-center gap-2">
+          <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+          <span>{error}</span>
         </div>
       )}
 
       {/* Main Stream + Telemetry Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Video Player Box */}
         <div className="lg:col-span-7 space-y-4">
           <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between">
@@ -222,7 +247,7 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
               {isProcessing && (
                 <span className="flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded-full border border-emerald-800/80 animate-pulse">
                   <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                  Active Sampling
+                  Sequential Sampling Active
                 </span>
               )}
             </div>
@@ -241,16 +266,15 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
             <div className="relative aspect-video rounded-xl overflow-hidden bg-black border border-slate-800 flex items-center justify-center">
               <video
                 ref={videoRef}
-                src={sourceMode === 'sample' || sourceMode === 'upload' ? videoUrl : undefined}
+                src={sourceMode === 'upload' ? videoUrl || undefined : undefined}
                 controls={sourceMode !== 'webcam'}
+                onEnded={stopProcessing}
                 crossOrigin="anonymous"
                 playsInline
-                loop
                 muted
                 className="w-full h-full object-contain"
               />
 
-              {/* Status Overlay Badge on Video */}
               {currentFrameInfo && (
                 <div className="absolute top-3 right-3 flex items-center gap-2">
                   <div
@@ -271,7 +295,6 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
               )}
             </div>
 
-            {/* Play/Stop Controls Bar */}
             <div className="flex items-center justify-between pt-1">
               <div className="flex items-center gap-2">
                 {!isProcessing ? (
@@ -293,7 +316,6 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
                 )}
               </div>
 
-              {/* Counts Badge */}
               <div className="flex items-center gap-3 text-xs font-mono">
                 <span className="text-slate-400">Processed: {history.length}</span>
                 <span className="text-emerald-400 font-semibold">Safe: {safeCount}</span>
@@ -318,7 +340,6 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
                   <span className="text-[11px] text-slate-500">{currentFrameInfo.timestamp}</span>
                 </div>
 
-                {/* Score Pills */}
                 <div className="grid grid-cols-3 gap-2">
                   <div className="p-2 rounded-xl bg-slate-950 border border-slate-800 text-center">
                     <span className="text-[10px] text-slate-500 uppercase block">Spatial (SFS)</span>
@@ -344,7 +365,6 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
                   </div>
                 </div>
 
-                {/* VLM Caption */}
                 <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs">
                   <span className="text-[10px] text-slate-500 uppercase block mb-1 font-semibold">
                     Generated VLM Description
@@ -352,7 +372,6 @@ export default function VideoEvaluatorTab({ onEvaluationDone }) {
                   <p className="text-slate-300 font-mono text-xs">{currentFrameInfo.text}</p>
                 </div>
 
-                {/* Reasoning summary */}
                 <div className="p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs space-y-2 flex-1">
                   <div>
                     <span className="text-[10px] text-cyan-400 uppercase font-semibold block">Spatial Judge</span>

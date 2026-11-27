@@ -1,18 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import {
   Shield, Eye, Video, Database, BarChart3, Activity, CheckCircle2,
-  AlertTriangle, RefreshCw, Cpu, ExternalLink, Zap
+  AlertTriangle, RefreshCw, Zap, Sliders
 } from 'lucide-react';
 import SingleFrameTab from './components/SingleFrameTab';
 import VideoEvaluatorTab from './components/VideoEvaluatorTab';
 import MemoryInspectorTab from './components/MemoryInspectorTab';
 import BenchmarkTab from './components/BenchmarkTab';
+import AuditPolicyTab from './components/AuditPolicyTab';
 import { checkHealth, resetMemory } from './services/api';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('single');
   const [health, setHealth] = useState(null);
   const [backendOnline, setBackendOnline] = useState(false);
+  const [healthChecked, setHealthChecked] = useState(false);
   const [globalStats, setGlobalStats] = useState({
     totalEvaluations: 0,
     safeCount: 0,
@@ -30,8 +32,17 @@ export default function App() {
       const data = await checkHealth();
       setHealth(data);
       setBackendOnline(true);
+      if (data?.stats) {
+        setGlobalStats({
+          totalEvaluations: data.stats.total_evaluations || 0,
+          safeCount: data.stats.safe_count || 0,
+          hallucinatedCount: data.stats.hallucinated_count || 0,
+        });
+      }
     } catch {
       setBackendOnline(false);
+    } finally {
+      setHealthChecked(true);
     }
   }
 
@@ -49,7 +60,10 @@ export default function App() {
     { id: 'video', label: 'Video Stream Evaluator', icon: Video },
     { id: 'memory', label: 'Temporal Memory (ChromaDB)', icon: Database },
     { id: 'benchmark', label: 'Benchmark Suite', icon: BarChart3 },
+    { id: 'policy', label: 'Policy, Audit & API', icon: Sliders },
   ];
+
+  const maxWindow = health?.max_window_size ?? 5;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-cyan-500/30 selection:text-cyan-200">
@@ -87,14 +101,14 @@ export default function App() {
             </span>
             {health?.judges && (
               <span className="text-slate-500 hidden md:inline font-mono text-[11px]">
-                • {health.judges.spatial} + {health.judges.temporal?.split('/')[1] || 'Groq'}
+                • {health.judges.spatial} + {health.judges.temporal?.split('/')[1] || health.judges.temporal || 'Groq'}
               </span>
             )}
           </div>
 
           <button
-            onClick={() => {
-              resetMemory();
+            onClick={async () => {
+              await resetMemory().catch(() => {});
               fetchHealth();
             }}
             title="Reset Vector Memory"
@@ -107,6 +121,25 @@ export default function App() {
 
       {/* Main Container */}
       <main className="flex-1 z-10 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 space-y-6">
+        {/* Offline / Cold-Start Alert Banner */}
+        {healthChecked && !backendOnline && (
+          <div className="p-4 rounded-2xl bg-rose-950/50 border border-rose-500/40 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-rose-400 flex-shrink-0" />
+              <div>
+                <strong className="text-rose-300">FastAPI Guardrail Backend Offline or Waking Up:</strong>{' '}
+                If running on Render Free Tier, initial cold-start takes ~30–50 seconds. Locally, ensure Uvicorn is running on port 8000.
+              </div>
+            </div>
+            <button
+              onClick={fetchHealth}
+              className="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 font-semibold text-rose-200 transition-colors"
+            >
+              Retry Connection
+            </button>
+          </div>
+        )}
+
         {/* Global Summary Stats Row */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
           <div className="p-4 rounded-2xl bg-slate-900/40 border border-slate-800/80 backdrop-blur-sm">
@@ -151,7 +184,7 @@ export default function App() {
             </span>
             <div className="flex items-baseline justify-between">
               <span className="text-2xl font-bold font-mono text-purple-400">
-                {health?.memory_frames_count ?? 0} / 5
+                {health?.memory_frames_count ?? 0} / {maxWindow}
               </span>
               <Database className="w-4 h-4 text-purple-400" />
             </div>
@@ -182,10 +215,11 @@ export default function App() {
 
         {/* Tab Content */}
         <div className="transition-all duration-200">
-          {activeTab === 'single' && <SingleFrameTab onEvaluationDone={handleEvaluationDone} />}
+          {activeTab === 'single' && <SingleFrameTab onEvaluationDone={handleEvaluationDone} health={health} />}
           {activeTab === 'video' && <VideoEvaluatorTab onEvaluationDone={handleEvaluationDone} />}
           {activeTab === 'memory' && <MemoryInspectorTab />}
           {activeTab === 'benchmark' && <BenchmarkTab onEvaluationDone={handleEvaluationDone} />}
+          {activeTab === 'policy' && <AuditPolicyTab onPolicyUpdated={fetchHealth} />}
         </div>
       </main>
 

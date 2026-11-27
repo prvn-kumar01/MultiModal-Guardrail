@@ -15,11 +15,26 @@ from app.utils.logger import get_logger
 logger = get_logger("multimodel_guardrail.evaluator")
 
 def _extract_json(content: str) -> str:
-    """Extracts JSON string from markdown code blocks if present."""
-    match = re.search(r'```json\s*(.*?)\s*```', content, re.DOTALL)
+    """Extracts JSON object from markdown code blocks or surrounding prose."""
+    match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", content, re.DOTALL | re.IGNORECASE)
     if match:
         return match.group(1)
-    return content
+    brace_match = re.search(r"\{.*\}", content, re.DOTALL)
+    if brace_match:
+        return brace_match.group(0)
+    return content.strip()
+
+
+def _compute_confidence(combined: float, threshold: float, veto_triggered: bool) -> str:
+    """Computes human-friendly decision confidence based on margin from threshold."""
+    if veto_triggered:
+        return "high"
+    distance = abs(combined - threshold)
+    if distance >= 0.18:
+        return "high"
+    if distance >= 0.08:
+        return "medium"
+    return "low"
 
 # ─────────────────────────────────────────────────────────────
 #  TEMPORAL JUDGE — Text-only, compares against sliding window
@@ -166,9 +181,9 @@ class EvaluatorService:
                     await asyncio.sleep(2 ** (attempt + 1))
                 else:
                     logger.error(f"Temporal evaluation error: {e}")
-                    return {"tcs_score": 0.0, "reasoning": f"Temporal eval error: {str(e)}"}
+                    return {"tcs_score": 0.0, "reasoning": f"Temporal eval error: {str(e)}", "error": str(e)}
         
-        return {"tcs_score": 0.0, "reasoning": "Temporal eval failed after all retries."}
+        return {"tcs_score": 0.0, "reasoning": "Temporal eval failed after all retries.", "error": "Temporal judge retries exhausted"}
 
     # ─────────────────────────────────────────────────────
     #  SPATIAL EVALUATION (vision model — NEW)
@@ -180,7 +195,8 @@ class EvaluatorService:
             return {"sfs_score": 1.0, "reasoning": "Mock: GEMINI API key missing."}
 
         try:
-            img_bytes = base64.b64decode(image_base64)
+            clean_b64 = image_base64.split(",", 1)[1] if image_base64.startswith("data:") and "," in image_base64 else image_base64
+            img_bytes = base64.b64decode(clean_b64)
             part = types.Part.from_bytes(data=img_bytes, mime_type='image/jpeg')
             
             prompt = f"{SPATIAL_SYSTEM_PROMPT}\n\nVLM Text to verify (Frame: {frame_id}):\n\"{vlm_text}\""
@@ -211,7 +227,7 @@ class EvaluatorService:
             }
         except Exception as e:
             logger.error(f"Spatial evaluation error: {e}")
-            return {"sfs_score": 0.0, "reasoning": f"Spatial eval error: {str(e)}"}
+            return {"sfs_score": 0.0, "reasoning": f"Spatial eval error: {str(e)}", "error": str(e)}
 
     # ─────────────────────────────────────────────────────
     #  COMBINED EVALUATION (runs both judges in parallel)
@@ -222,9 +238,15 @@ class EvaluatorService:
         frame_id: str,
         current_text: str,
         context: str,
-        image_base64: str
+        image_base64: str,
+        policy: dict = None,
     ) -> EvaluationResponse:
         """Runs both Spatial and Temporal judges in parallel and combines scores."""
+        active_policy = policy or {}
+        spatial_weight = active_policy.get("spatial_weight", settings.spatial_weight)
+        temporal_weight = active_policy.get("temporal_weight", settings.temporal_weight)
+        combined_threshold = active_policy.get("combined_threshold", settings.combined_threshold)
+        veto_threshold = active_policy.get("veto_threshold", settings.veto_threshold)
 
         if not self._has_groq_key and not self._has_gemini_key:
             logger.warning("Returning mock evaluation (no valid API keys).")
@@ -236,6 +258,9 @@ class EvaluatorService:
                 combined_score=1.0,
                 spatial_reasoning="Mock: GROQ API key is missing or invalid.",
                 temporal_reasoning="Mock: GROQ API key is missing or invalid.",
+                veto_triggered=False,
+                confidence="high",
+                threshold_used=combined_threshold,
             )
 
         # Run both judges concurrently for speed
@@ -246,22 +271,27 @@ class EvaluatorService:
             temporal_task, spatial_task
         )
 
+        # Collect any upstream API warnings cleanly
+        warnings = [w for w in (spatial_result.get("error"), temporal_result.get("error")) if w]
+        judge_warning = " | ".join(warnings) if warnings else None
+
         # Calculate combined score
         tcs = temporal_result["tcs_score"]
         sfs = spatial_result["sfs_score"]
 
         # ── HARD VETO GATE ──
-        # If spatial score is critically low (< 0.5), reject immediately regardless of TCS.
-        # This prevents false-safe scenarios where strong temporal context masks
-        # a clear spatial hallucination (e.g., image shows empty road but text says "red car").
+        # If spatial score is critically low (< veto_threshold), reject immediately regardless of TCS.
         # Only applies when we have a real spatial judge (not mock mode).
-        if self._has_gemini_key and sfs < 0.5:
+        veto_triggered = bool(self._has_gemini_key and sfs < veto_threshold)
+        if veto_triggered:
             combined = sfs  # Override combined to reflect spatial failure
             status = "hallucinated"
-            logger.warning(f"VETO GATE TRIGGERED for {frame_id}: SFS={sfs} < 0.5 → Immediate rejection.")
+            logger.warning(f"VETO GATE TRIGGERED for {frame_id}: SFS={sfs} < {veto_threshold} -> Immediate rejection.")
         else:
-            combined = (settings.spatial_weight * sfs) + (settings.temporal_weight * tcs)
-            status = "safe" if combined >= settings.combined_threshold else "hallucinated"
+            combined = (spatial_weight * sfs) + (temporal_weight * tcs)
+            status = "safe" if combined >= combined_threshold else "hallucinated"
+
+        confidence = _compute_confidence(combined, combined_threshold, veto_triggered)
 
         return EvaluationResponse(
             frame_id=frame_id,
@@ -271,6 +301,10 @@ class EvaluatorService:
             combined_score=round(combined, 2),
             spatial_reasoning=spatial_result["reasoning"],
             temporal_reasoning=temporal_result["reasoning"],
+            veto_triggered=veto_triggered,
+            confidence=confidence,
+            threshold_used=round(combined_threshold, 2),
+            judge_warning=judge_warning,
         )
 
 

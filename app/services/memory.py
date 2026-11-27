@@ -1,4 +1,5 @@
 import os
+import time
 import math
 import hashlib
 import chromadb
@@ -7,6 +8,7 @@ from app.core.config import settings
 from app.utils.logger import get_logger
 
 logger = get_logger("multimodel_guardrail.memory")
+
 
 class TemporalMemory:
     def __init__(self):
@@ -22,30 +24,40 @@ class TemporalMemory:
         os.makedirs(settings.chroma_persist_dir, exist_ok=True)
         self.db = chromadb.PersistentClient(path=settings.chroma_persist_dir)
         self.collection_name = "multimodel_guardrail_frames"
-        
-        # Get or create collection
+
+        # Get or create collection (embeddings are computed externally via Gemini Cloud API)
         self.chroma_collection = self.db.get_or_create_collection(self.collection_name)
-        
-        # Queue to keep track of inserted frame IDs in order
-        self.frame_history_keys = [] 
-        
-        # Reload state from existing DB if any
-        existing_data = self.chroma_collection.get()
-        if existing_data and existing_data["ids"]:
-            self.frame_history_keys = existing_data["ids"]
+
+        # Queue to keep track of inserted frame IDs in chronological order
+        self.frame_history_keys = []
+        self._seq_counter = 0
+
+        # Reload state from existing DB sorted by recorded sequence metadata
+        existing_data = self.chroma_collection.get(include=["metadatas"])
+        if existing_data and existing_data.get("ids"):
+            ids = existing_data["ids"]
+            metas = existing_data.get("metadatas") or [{} for _ in ids]
+            paired = sorted(
+                zip(ids, metas),
+                key=lambda item: (item[1] or {}).get("seq", 0),
+            )
+            self.frame_history_keys = [fid for fid, _ in paired]
+            max_seq = max(((m or {}).get("seq", 0) for _, m in paired), default=0)
+            self._seq_counter = max(max_seq, len(self.frame_history_keys))
             self._enforce_sliding_window()
 
     def get_text_embedding(self, text: str) -> list:
         """Generates embedding using Gemini text-embedding-004 (cloud API, 0MB RAM).
         Falls back to a deterministic normalized hashing vector if offline or API key missing."""
-        if hasattr(self, 'embed_model') and self.embed_model and hasattr(self.embed_model, 'get_text_embedding'):
+        if hasattr(self, "embed_model") and self.embed_model and hasattr(self.embed_model, "get_text_embedding"):
             return self.embed_model.get_text_embedding(text)
 
-        if self.gemini_client:
+        gemini_client = getattr(self, "gemini_client", None)
+        if gemini_client:
             try:
-                res = self.gemini_client.models.embed_content(
+                res = gemini_client.models.embed_content(
                     model="text-embedding-004",
-                    contents=text
+                    contents=text,
                 )
                 if res and res.embeddings and res.embeddings[0].values:
                     return res.embeddings[0].values
@@ -53,32 +65,35 @@ class TemporalMemory:
                 logger.warning(f"Gemini embedding API error: {e}. Using deterministic fallback.")
 
         # Lightweight deterministic 768-dim pseudo-embedding fallback (0MB RAM)
-        # Guarantees ChromaDB gets a valid 768-dim float vector even offline
         vec = [0.0] * 768
         for word in text.lower().split():
-            h = int(hashlib.md5(word.encode('utf-8')).hexdigest(), 16)
+            h = int(hashlib.md5(word.encode("utf-8")).hexdigest(), 16)
             idx = h % 768
             vec[idx] += 1.0
         norm = math.sqrt(sum(x * x for x in vec)) or 1.0
         return [x / norm for x in vec]
 
     def add_frame(self, frame_id: str, text: str):
-        """Adds a safe frame to the memory buffer and enforces the sliding window."""
-        # Check for duplicate frame_id to prevent ChromaDB crash
-        if frame_id in self.frame_history_keys:
-            logger.warning(f"Frame {frame_id} already exists in memory. Skipping duplicate.")
-            return
-        
-        # Generate embedding (0MB local RAM)
+        """Adds or updates a safe frame in the memory buffer and enforces the sliding window."""
         embedding = self.get_text_embedding(text)
-        
-        # Add to ChromaDB
+        self._seq_counter = getattr(self, "_seq_counter", 0) + 1
+        meta = {"seq": self._seq_counter, "timestamp": time.time()}
+
+        # If duplicate frame_id arrives (e.g. user re-evaluates same fixture), refresh in place at newest position
+        if frame_id in self.frame_history_keys:
+            try:
+                self.chroma_collection.delete(ids=[frame_id])
+            except Exception:
+                pass
+            self.frame_history_keys.remove(frame_id)
+
         self.chroma_collection.add(
             documents=[text],
             embeddings=[embedding],
-            ids=[frame_id]
+            metadatas=[meta],
+            ids=[frame_id],
         )
-        
+
         self.frame_history_keys.append(frame_id)
         self._enforce_sliding_window()
         logger.info(f"Frame {frame_id} added to temporal memory.")

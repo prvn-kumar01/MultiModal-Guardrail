@@ -41,6 +41,7 @@ export default function MemoryInspectorTab() {
 
   const frames = memoryData?.frames || [];
   const count = memoryData?.count || 0;
+  const maxWindow = memoryData?.max_window_size || 5;
 
   return (
     <div className="space-y-6">
@@ -88,10 +89,10 @@ export default function MemoryInspectorTab() {
           <div className="flex items-center gap-2">
             <Film className="w-4 h-4 text-purple-400" />
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-              Active Sliding Window Queue ({count} / 5 Frames)
+              Active Sliding Window Queue ({count} / {maxWindow} Frames)
             </span>
           </div>
-          <span className="text-xs text-slate-500 font-mono">Max Window: 5 Frames (FIFO Eviction)</span>
+          <span className="text-xs text-slate-500 font-mono">Max Window: {maxWindow} Frames (FIFO Eviction)</span>
         </div>
 
         {frames.length > 0 ? (
