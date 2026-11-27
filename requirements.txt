@@ -1,4 +1,4 @@
-# MultiModel-Guardrail Dependencies (Pinned versions for reproducibility)
+# MultiModel-Guardrail Dependencies (Optimized for Free Cloud Tier / Render <512MB RAM)
 fastapi==0.115.0
 uvicorn==0.30.6
 pydantic==2.12.5
@@ -8,13 +8,8 @@ langchain-groq==1.1.2
 langchain-core==1.2.9
 langsmith==0.7.1
 chromadb==1.5.9
-llama-index==0.14.16
-llama-index-embeddings-huggingface==0.7.0
-sentence-transformers==5.2.2
 python-dotenv==1.0.1
 requests==2.32.5
-streamlit==1.54.0
-plotly==6.7.0
 Pillow==12.1.1
 google-genai==1.63.0
 opencv-python-headless

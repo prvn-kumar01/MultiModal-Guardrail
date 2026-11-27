@@ -1,5 +1,8 @@
 import os
+import math
+import hashlib
 import chromadb
+from google import genai
 from app.core.config import settings
 from app.utils.logger import get_logger
 
@@ -7,10 +10,14 @@ logger = get_logger("multimodel_guardrail.memory")
 
 class TemporalMemory:
     def __init__(self):
-        # Initialize embedding model locally
-        from llama_index.embeddings.huggingface import HuggingFaceEmbedding
-        self.embed_model = HuggingFaceEmbedding(model_name="BAAI/bge-small-en-v1.5")
-        
+        # Initialize Gemini Client for cloud-based embeddings (0MB local RAM!)
+        self.gemini_client = None
+        if settings.gemini_api_key:
+            try:
+                self.gemini_client = genai.Client(api_key=settings.gemini_api_key)
+            except Exception as e:
+                logger.warning(f"Could not initialize Gemini Client for embeddings: {e}")
+
         # Initialize ChromaDB persistent client
         os.makedirs(settings.chroma_persist_dir, exist_ok=True)
         self.db = chromadb.PersistentClient(path=settings.chroma_persist_dir)
@@ -28,6 +35,33 @@ class TemporalMemory:
             self.frame_history_keys = existing_data["ids"]
             self._enforce_sliding_window()
 
+    def get_text_embedding(self, text: str) -> list:
+        """Generates embedding using Gemini text-embedding-004 (cloud API, 0MB RAM).
+        Falls back to a deterministic normalized hashing vector if offline or API key missing."""
+        if hasattr(self, 'embed_model') and self.embed_model and hasattr(self.embed_model, 'get_text_embedding'):
+            return self.embed_model.get_text_embedding(text)
+
+        if self.gemini_client:
+            try:
+                res = self.gemini_client.models.embed_content(
+                    model="text-embedding-004",
+                    contents=text
+                )
+                if res and res.embeddings and res.embeddings[0].values:
+                    return res.embeddings[0].values
+            except Exception as e:
+                logger.warning(f"Gemini embedding API error: {e}. Using deterministic fallback.")
+
+        # Lightweight deterministic 768-dim pseudo-embedding fallback (0MB RAM)
+        # Guarantees ChromaDB gets a valid 768-dim float vector even offline
+        vec = [0.0] * 768
+        for word in text.lower().split():
+            h = int(hashlib.md5(word.encode('utf-8')).hexdigest(), 16)
+            idx = h % 768
+            vec[idx] += 1.0
+        norm = math.sqrt(sum(x * x for x in vec)) or 1.0
+        return [x / norm for x in vec]
+
     def add_frame(self, frame_id: str, text: str):
         """Adds a safe frame to the memory buffer and enforces the sliding window."""
         # Check for duplicate frame_id to prevent ChromaDB crash
@@ -35,8 +69,8 @@ class TemporalMemory:
             logger.warning(f"Frame {frame_id} already exists in memory. Skipping duplicate.")
             return
         
-        # Generate embedding using HuggingFace model
-        embedding = self.embed_model.get_text_embedding(text)
+        # Generate embedding (0MB local RAM)
+        embedding = self.get_text_embedding(text)
         
         # Add to ChromaDB
         self.chroma_collection.add(
@@ -94,7 +128,7 @@ class TemporalMemory:
         # Part 2: Semantic similarity search (find historically relevant frames)
         if current_text and self.chroma_collection.count() > 0:
             try:
-                query_embedding = self.embed_model.get_text_embedding(current_text)
+                query_embedding = self.get_text_embedding(current_text)
                 results = self.chroma_collection.query(
                     query_embeddings=[query_embedding],
                     n_results=min(3, self.chroma_collection.count()),
