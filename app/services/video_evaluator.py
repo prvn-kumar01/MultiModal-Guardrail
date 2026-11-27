@@ -3,7 +3,7 @@ import base64
 import time
 import asyncio
 from typing import Generator, Optional, Dict, Any, Callable
-from app.services.evaluator import evaluator_service
+from app.services.evaluator import evaluator_service, generate_gemini_with_fallback, build_gemini_client
 from app.services.memory import memory_manager
 from app.utils.logger import get_logger
 from app.core.config import settings
@@ -22,7 +22,7 @@ class VideoEvaluator:
         self.gemini_client = None
         if settings.gemini_api_key:
             try:
-                self.gemini_client = genai.Client(api_key=settings.gemini_api_key)
+                self.gemini_client = build_gemini_client(settings.gemini_api_key)
             except Exception as e:
                 logger.warning(f"Could not initialize Gemini Client for video captioning: {e}")
 
@@ -49,21 +49,23 @@ class VideoEvaluator:
         return correlation < threshold
 
     def generate_vlm_caption(self, frame_b64: str, prompt: str = "Describe what is happening in this video frame in one concise factual sentence.") -> str:
-        """Generates real-time caption using Vision model."""
+        """Generates real-time caption using Vision model with automatic 503/429 fallback."""
         if not self.gemini_client:
             return "A scene with objects in motion."
 
         try:
-            img_bytes = base64.b64decode(frame_b64)
+            clean_b64 = frame_b64.split(",", 1)[1] if frame_b64.startswith("data:") and "," in frame_b64 else frame_b64
+            img_bytes = base64.b64decode(clean_b64)
             part = types.Part.from_bytes(data=img_bytes, mime_type='image/jpeg')
-            response = self.gemini_client.models.generate_content(
-                model=settings.gemini_vision_model,
-                contents=[part, prompt]
+            response = generate_gemini_with_fallback(
+                self.gemini_client,
+                settings.gemini_vision_model,
+                [part, prompt],
             )
             return response.text.strip() if response.text else "Unable to describe frame."
         except Exception as e:
             logger.error(f"VLM Captioning error: {e}")
-            return f"VLM error: {str(e)}"
+            raise RuntimeError(f"VLM Captioning error: {e}") from e
 
     async def process_video_frame(
         self,
@@ -157,7 +159,12 @@ class VideoEvaluator:
                 frame_b64 = self.frame_to_base64(frame)
 
                 # Generate VLM caption
-                vlm_text = self.generate_vlm_caption(frame_b64)
+                try:
+                    vlm_text = self.generate_vlm_caption(frame_b64)
+                except Exception as cap_err:
+                    logger.error(f"Skipping frame {frame_id} due to captioning failure: {cap_err}")
+                    frame_idx += 1
+                    continue
 
                 # Run Guardrail
                 frame_result = await self.process_video_frame(

@@ -229,7 +229,7 @@ async def generate_caption(payload: dict = Body(...)):
         return {"caption": caption}
     except Exception as e:
         logger.error(f"Error generating caption: {e}")
-        return {"caption": "A scene with objects in view."}
+        raise HTTPException(status_code=503, detail=str(e))
 
 
 # ─────────────────────────────────────────────────────────────

@@ -97,6 +97,25 @@ class TestEvaluatorCore(unittest.IsolatedAsyncioTestCase):
             '{"rating": "FABRICATED", "reasoning": "No dragon"}',
         )
 
+    def test_gemini_fallback_on_503_unavailable(self):
+        from types import SimpleNamespace
+        import app.services.evaluator as eval_mod
+
+        eval_mod._active_gemini_model = None
+        calls = []
+
+        def fake_generate_content(model, contents):
+            calls.append(model)
+            if model == "gemini-3.6-flash":
+                raise RuntimeError("503 UNAVAILABLE. high demand")
+            return SimpleNamespace(text='{"rating": "ACCURATE", "reasoning": "Fallback ok"}')
+
+        mock_client = SimpleNamespace(models=SimpleNamespace(generate_content=fake_generate_content))
+        res = eval_mod.generate_gemini_with_fallback(mock_client, "gemini-3.6-flash", ["prompt"])
+        self.assertEqual(calls, ["gemini-3.6-flash", "gemini-3.5-flash-lite"])
+        self.assertIn("ACCURATE", res.text)
+        eval_mod._active_gemini_model = None
+
 
 class TestSchemasValidation(unittest.TestCase):
     def test_strips_data_uri_prefix_from_image_base64(self):

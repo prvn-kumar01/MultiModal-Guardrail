@@ -125,6 +125,71 @@ To deploy on Render, connect your GitHub repo using `render.yaml` (`runtime: doc
 
 ---
 
+## 🔌 Plug-and-Play VLM Middleware Integration
+
+MultiModel-Guardrail works as a **VLM-agnostic output firewall** between any Vision-Language Model (`GPT-4o`, `Claude`, `Gemini`, `LLaVA`, `Qwen-VL`) and your downstream application:
+
+```text
+[Image / Video Frame] ─► [Your VLM] ─► VLM Caption ─► POST /evaluate ─► SAFE (Allow) / HALLUCINATED (Block or Retry)
+```
+
+### Python Middleware Pattern (with Self-Correction Retry)
+```python
+import base64
+import requests
+
+GUARDRAIL_URL = "https://multimodal-guardrail-1.onrender.com"  # or http://127.0.0.1:8000
+
+def verify_vlm_output(frame_id: str, image_bytes: bytes, vlm_text: str) -> dict:
+    image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+    verdict = requests.post(
+        f"{GUARDRAIL_URL}/evaluate",
+        json={"frame_id": frame_id, "image_base64": image_b64, "vlm_text": vlm_text},
+        timeout=30,
+    ).json()
+
+    if verdict["status"] == "hallucinated" or verdict.get("veto_triggered"):
+        # Action options: (1) Block/Safe Fallback, (2) Re-prompt VLM using spatial/temporal reasoning, (3) Alert human
+        raise RuntimeError(
+            f"Guardrail blocked hallucination (SFS={verdict['sfs_score']}, "
+            f"TCS={verdict['tcs_score']}): {verdict['spatial_reasoning']}"
+        )
+    return verdict
+```
+
+### cURL Example (`POST /evaluate`)
+```bash
+curl -X POST "https://multimodal-guardrail-1.onrender.com/evaluate" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "frame_id": "cam01_frame_0042",
+    "image_base64": "<BASE64_OR_DATA_URI_JPEG>",
+    "vlm_text": "A red car is stopped at a traffic light."
+  }'
+```
+
+### Sample Guardrail Response
+```json
+{
+  "frame_id": "cam01_frame_0042",
+  "status": "safe",
+  "sfs_score": 0.95,
+  "tcs_score": 0.95,
+  "combined_score": 0.95,
+  "spatial_reasoning": "[ACCURATE] Red car at traffic intersection is clearly visible.",
+  "temporal_reasoning": "[CONSISTENT] Follows previous street driving frames.",
+  "processing_time_ms": 620,
+  "veto_triggered": false,
+  "confidence": "high",
+  "threshold_used": 0.7,
+  "judge_warning": null
+}
+```
+
+> Full evaluation architecture, PPT slide notes, and v3.0 roadmap: see [docs/FUTURE_SCOPE_AND_EVAL_METHODS.md](docs/FUTURE_SCOPE_AND_EVAL_METHODS.md).
+
+---
+
 ## 🛠️ Tech Stack
 
 | Component | Technology | Purpose |
@@ -149,6 +214,8 @@ MultiModel-Guardrail/
 ├── requirements.txt          # Cloud-optimized lightweight Python dependencies
 ├── LICENSE                   # MIT License
 ├── .env.example              # Environment variable template
+├── docs/
+│   └── FUTURE_SCOPE_AND_EVAL_METHODS.md # Presentation architecture, evals & v3.0 roadmap
 ├── app/
 │   ├── main.py               # FastAPI routes, API endpoints & SPA static serving
 │   ├── schemas.py            # Validated Pydantic models (Request/Response/Policy)

@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     max_window_size: int = 5
 
     # Model Configuration
-    gemini_vision_model: str = "gemini-3.6-flash"
+    gemini_vision_model: str = "gemini-3.5-flash-lite"
     groq_text_model: str = "openai/gpt-oss-120b"
 
     # Scoring Weights (must sum to 1.0)

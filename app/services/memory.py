@@ -4,6 +4,7 @@ import math
 import hashlib
 import chromadb
 from google import genai
+from google.genai import types as genai_types
 from app.core.config import settings
 from app.utils.logger import get_logger
 
@@ -16,7 +17,13 @@ class TemporalMemory:
         self.gemini_client = None
         if settings.gemini_api_key:
             try:
-                self.gemini_client = genai.Client(api_key=settings.gemini_api_key)
+                retry_cls = getattr(genai_types, "HttpRetryOptions", None)
+                http_opts = (
+                    genai_types.HttpOptions(timeout=8000, retry_options=retry_cls(attempts=1))
+                    if retry_cls is not None
+                    else genai_types.HttpOptions(timeout=8000)
+                )
+                self.gemini_client = genai.Client(api_key=settings.gemini_api_key, http_options=http_opts)
             except Exception as e:
                 logger.warning(f"Could not initialize Gemini Client for embeddings: {e}")
 
@@ -56,8 +63,9 @@ class TemporalMemory:
         if gemini_client:
             try:
                 res = gemini_client.models.embed_content(
-                    model="text-embedding-004",
+                    model="gemini-embedding-001",
                     contents=text,
+                    config=genai_types.EmbedContentConfig(output_dimensionality=768),
                 )
                 if res and res.embeddings and res.embeddings[0].values:
                     return res.embeddings[0].values

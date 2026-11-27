@@ -36,6 +36,61 @@ def _compute_confidence(combined: float, threshold: float, veto_triggered: bool)
         return "medium"
     return "low"
 
+
+FALLBACK_GEMINI_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3-flash-preview",
+)
+_active_gemini_model: str | None = None
+
+
+def build_gemini_client(api_key: str, timeout_ms: int = 15000):
+    """Creates a genai.Client with bounded timeout & single attempt per candidate so fallbacks stay fast."""
+    retry_cls = getattr(types, "HttpRetryOptions", None)
+    if retry_cls is not None:
+        http_opts = types.HttpOptions(timeout=timeout_ms, retry_options=retry_cls(attempts=1))
+    else:
+        http_opts = types.HttpOptions(timeout=timeout_ms)
+    return genai.Client(api_key=api_key, http_options=http_opts)
+
+
+def generate_gemini_with_fallback(client, primary_model: str, contents: list):
+    """Calls Gemini generate_content with automatic fallback on 503/504/429/404 spikes."""
+    global _active_gemini_model
+    import time
+
+    preferred = _active_gemini_model or primary_model
+    candidates = []
+    for m in (preferred, primary_model, *FALLBACK_GEMINI_MODELS):
+        if m and m not in candidates:
+            candidates.append(m)
+
+    last_err = None
+    for idx, model_name in enumerate(candidates):
+        try:
+            res = client.models.generate_content(model=model_name, contents=contents)
+            if model_name != primary_model:
+                _active_gemini_model = model_name
+            return res
+        except Exception as ex:
+            last_err = ex
+            msg = str(ex)
+            transient = any(
+                code in msg
+                for code in ("503", "504", "429", "404", "UNAVAILABLE", "DEADLINE_EXCEEDED", "RESOURCE_EXHAUSTED", "NOT_FOUND")
+            )
+            if transient and idx < len(candidates) - 1:
+                logger.warning(f"Gemini model '{model_name}' failed ({msg[:90]}). Falling back to '{candidates[idx + 1]}'...")
+                continue
+            if transient and idx == len(candidates) - 1:
+                logger.warning(f"Last Gemini fallback '{model_name}' hit transient error. Retrying once in 2s...")
+                time.sleep(2)
+                return client.models.generate_content(model=model_name, contents=contents)
+            raise
+    raise last_err
+
 # ─────────────────────────────────────────────────────────────
 #  TEMPORAL JUDGE — Text-only, compares against sliding window
 # ─────────────────────────────────────────────────────────────
@@ -139,7 +194,7 @@ class EvaluatorService:
             
         if self._has_gemini_key:
             # ── Spatial Judge (Vision model) ──
-            self.gemini_client = genai.Client(api_key=settings.gemini_api_key)
+            self.gemini_client = build_gemini_client(settings.gemini_api_key)
         else:
             self.gemini_client = None
 
@@ -202,20 +257,11 @@ class EvaluatorService:
             prompt = f"{SPATIAL_SYSTEM_PROMPT}\n\nVLM Text to verify (Frame: {frame_id}):\n\"{vlm_text}\""
 
             def call_gemini():
-                import time
-                max_retries = 3
-                for attempt in range(max_retries):
-                    try:
-                        return self.gemini_client.models.generate_content(
-                            model=settings.gemini_vision_model,
-                            contents=[part, prompt]
-                        )
-                    except Exception as ex:
-                        if attempt < max_retries - 1 and ("503" in str(ex) or "429" in str(ex)):
-                            logger.warning(f"Gemini API error (attempt {attempt+1}): {ex}. Retrying in {2**(attempt+1)}s...")
-                            time.sleep(2**(attempt+1))
-                        else:
-                            raise
+                return generate_gemini_with_fallback(
+                    self.gemini_client,
+                    settings.gemini_vision_model,
+                    [part, prompt],
+                )
             
             response = await asyncio.to_thread(call_gemini)
             result = json.loads(_extract_json(response.text))
