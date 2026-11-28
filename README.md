@@ -40,7 +40,7 @@ Live Demo: [`multimodal-guardrail-1.onrender.com`](https://multimodal-guardrail-
   - **Automated Benchmark Suite:** Runs both **Spatial Faithfulness** tests and a **5-frame Sequential Temporal Anti-Poisoning Suite** with expandable judge reasoning and JSON report export.
   - **Policy Tuner, Persistent Audit Log & API Console:** Switch between domain presets (*Balanced*, *Strict Autonomous*, *Medical / Clinical*, *Permissive*), inspect persisted evaluation logs (CSV export), and copy cURL/Python integration snippets.
 - **Lightweight Cloud-Native Footprint (<150MB RAM):**
-  - Uses Google Gemini `text-embedding-004` cloud embeddings (with deterministic offline fallback) instead of heavyweight local PyTorch/HuggingFace weights, allowing unified full-stack deployment within Render's 512MB Free Tier container.
+  - Uses Google Gemini `gemini-embedding-001` (`768`-dim) cloud embeddings (with deterministic MD5 offline fallback) and automatic Vision model fallback (`gemini-3.5-flash-lite` → `gemini-3.1-flash-lite` → `gemini-flash-lite-latest` → `gemini-3-flash-preview`) instead of heavyweight local PyTorch/HuggingFace weights, running cleanly inside Render's 512MB Free Tier container.
 
 ---
 
@@ -73,8 +73,8 @@ GEMINI_API_KEY="your_gemini_api_key_here"
 LANGCHAIN_TRACING_V2="false"
 CHROMA_PERSIST_DIR="./chroma_db"
 MAX_WINDOW_SIZE="5"
-GEMINI_VISION_MODEL="gemini-2.5-flash"
-GROQ_TEXT_MODEL="llama-3.3-70b-versatile"
+GEMINI_VISION_MODEL="gemini-3.5-flash-lite"
+GROQ_TEXT_MODEL="openai/gpt-oss-120b"
 SPATIAL_WEIGHT="0.4"
 TEMPORAL_WEIGHT="0.6"
 COMBINED_THRESHOLD="0.7"
@@ -125,39 +125,136 @@ To deploy on Render, connect your GitHub repo using `render.yaml` (`runtime: doc
 
 ---
 
-## 🔌 Plug-and-Play VLM Middleware Integration
+## 🔌 Using MultiModel-Guardrail as a Microservice & VLM Middleware
 
-MultiModel-Guardrail works as a **VLM-agnostic output firewall** between any Vision-Language Model (`GPT-4o`, `Claude`, `Gemini`, `LLaVA`, `Qwen-VL`) and your downstream application:
+MultiModel-Guardrail is **VLM-agnostic**: you can deploy it once as an independent verification **microservice** and wire it as an **output firewall middleware** right after *any* Vision-Language Model (`GPT-4o`, `Claude`, `Gemini`, `LLaVA`, `Qwen-VL`) before captions reach users, actuators, or databases.
 
 ```text
-[Image / Video Frame] ─► [Your VLM] ─► VLM Caption ─► POST /evaluate ─► SAFE (Allow) / HALLUCINATED (Block or Retry)
+[Image / Video Frame]
+        │
+        ├──► [1. Your VLM] ──► Candidate Caption ("A purple dragon...")
+        │                               │
+        ▼                               ▼
+[Image + Caption] ──► [2. MultiModel-Guardrail Microservice: POST /evaluate]
+                                        │
+                 ┌──────────────────────┴──────────────────────┐
+                 ▼                                             ▼
+          status == "safe"                          status == "hallucinated"
+                 │                                             │
+                 ▼                                             ▼
+    Deliver Output + Commit Memory        1) Self-Correct Retry Loop (with judge reasoning)
+                                          2) Deterministic Safe Fallback (on Hard Veto)
+                                          3) Log to Persistent Audit Trail (/api/history)
 ```
 
-### Python Middleware Pattern (with Self-Correction Retry)
+---
+
+### Option A: Run as a Standalone Microservice
+
+Deploy the microservice via Docker, Render, or Uvicorn and manage its lifecycle over REST:
+
+```bash
+# Run containerized microservice on port 8000 (Swagger docs at /docs)
+docker-compose up -d --build
+```
+
+Standard microservice lifecycle calls from any orchestrator / backend:
+1. **Health & Readiness Check:** `GET /health` → verifies active judge models, memory window size, and live stats.
+2. **Set Domain Safety Policy:** `PUT /api/policy` → configure `strict_autonomous`, `medical_clinical`, `balanced`, or custom weights/thresholds at runtime.
+3. **Initialize Stream Session:** `POST /reset-memory` → resets the ChromaDB sliding window whenever a new video/camera stream begins.
+4. **Evaluate Every Frame:** `POST /evaluate` → returns `safe` or `hallucinated` with `sfs_score`, `tcs_score`, `combined_score`, `veto_triggered`, `confidence`, and dual-judge reasoning.
+5. **Monitor & Audit:** `GET /api/stats` and `GET /api/history` → track rejection rates, average latency, and blocked hallucinations.
+
+#### Example: Configuring Strict Autonomous Policy on Startup
+```bash
+curl -X PUT "https://multimodal-guardrail-1.onrender.com/api/policy" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "preset_name": "strict_autonomous",
+    "spatial_weight": 0.5,
+    "temporal_weight": 0.5,
+    "combined_threshold": 0.85,
+    "veto_threshold": 0.65
+  }'
+```
+
+---
+
+### Option B: Integrate as a VLM Middleware (Python)
+
+Wrap your existing VLM inference function so every generated caption must pass the guardrail before downstream use—including automatic **Self-Correction Retry** using the judge's reasoning:
+
 ```python
 import base64
 import requests
 
 GUARDRAIL_URL = "https://multimodal-guardrail-1.onrender.com"  # or http://127.0.0.1:8000
 
-def verify_vlm_output(frame_id: str, image_bytes: bytes, vlm_text: str) -> dict:
-    image_b64 = base64.b64encode(image_bytes).decode("utf-8")
-    verdict = requests.post(
-        f"{GUARDRAIL_URL}/evaluate",
-        json={"frame_id": frame_id, "image_base64": image_b64, "vlm_text": vlm_text},
-        timeout=30,
-    ).json()
+def run_your_vlm(image_bytes: bytes, correction_hint: str = "") -> str:
+    """Replace with your actual VLM call (LLaVA, Qwen-VL, GPT-4o, Gemini, etc.)."""
+    return "A red car is stopped at a traffic light."
 
-    if verdict["status"] == "hallucinated" or verdict.get("veto_triggered"):
-        # Action options: (1) Block/Safe Fallback, (2) Re-prompt VLM using spatial/temporal reasoning, (3) Alert human
-        raise RuntimeError(
-            f"Guardrail blocked hallucination (SFS={verdict['sfs_score']}, "
-            f"TCS={verdict['tcs_score']}): {verdict['spatial_reasoning']}"
+def verified_vlm_predict(frame_id: str, image_bytes: bytes, max_retries: int = 1) -> dict:
+    image_b64 = base64.b64encode(image_bytes).decode("utf-8")
+    hint = ""
+
+    for _ in range(max_retries + 1):
+        # 1. Generate caption from your upstream VLM
+        vlm_text = run_your_vlm(image_bytes, correction_hint=hint)
+
+        # 2. Intercept & verify through MultiModel-Guardrail
+        verdict = requests.post(
+            f"{GUARDRAIL_URL}/evaluate",
+            json={"frame_id": frame_id, "image_base64": image_b64, "vlm_text": vlm_text},
+            timeout=30,
+        ).json()
+
+        # 3. Allow output if verified SAFE
+        if verdict["status"] == "safe":
+            return {"allowed": True, "caption": vlm_text, "guardrail": verdict}
+
+        # 4. Self-Correction Retry: pass judge reasoning back to VLM
+        hint = (
+            f"Previous caption failed guardrail. "
+            f"Spatial note: {verdict['spatial_reasoning']} | "
+            f"Temporal note: {verdict['temporal_reasoning']}. Inspect the image again carefully."
         )
-    return verdict
+
+    # 5. Deterministic Safe Fallback if retries still hallucinate or Hard Veto triggers
+    return {
+        "allowed": False,
+        "caption": "[BLOCKED BY GUARDRAIL] Unsafe/ungrounded visual output intercepted.",
+        "guardrail": verdict,
+    }
 ```
 
-### cURL Example (`POST /evaluate`)
+---
+
+### Option C: Integrate as a Middleware in JavaScript / Node.js
+
+```javascript
+export async function guardrailMiddleware(frameId, imageBase64OrDataUri, vlmCaption) {
+  const res = await fetch("https://multimodal-guardrail-1.onrender.com/evaluate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      frame_id: frameId,
+      image_base64: imageBase64OrDataUri, // raw base64 or data:image/...;base64,... both supported
+      vlm_text: vlmCaption,
+    }),
+  });
+
+  if (!res.ok) throw new Error(`Guardrail API error: ${res.status}`);
+  const verdict = await res.json();
+
+  if (verdict.status === "hallucinated" || verdict.veto_triggered) {
+    return { allowed: false, verdict };
+  }
+  return { allowed: true, caption: vlmCaption, verdict };
+}
+```
+
+### Direct cURL Call & Sample Response
 ```bash
 curl -X POST "https://multimodal-guardrail-1.onrender.com/evaluate" \
   -H "Content-Type: application/json" \
@@ -168,7 +265,6 @@ curl -X POST "https://multimodal-guardrail-1.onrender.com/evaluate" \
   }'
 ```
 
-### Sample Guardrail Response
 ```json
 {
   "frame_id": "cam01_frame_0042",
@@ -186,7 +282,7 @@ curl -X POST "https://multimodal-guardrail-1.onrender.com/evaluate" \
 }
 ```
 
-> Full evaluation architecture, PPT slide notes, and v3.0 roadmap: see [docs/FUTURE_SCOPE_AND_EVAL_METHODS.md](docs/FUTURE_SCOPE_AND_EVAL_METHODS.md).
+> **Production Note:** v2.0 maintains a single active ChromaDB sliding-window stream (call `POST /reset-memory` when switching streams). For multi-tenant concurrent cameras, add `session_id` namespacing and `X-API-Key` middleware in future iterations (see [docs/FUTURE_SCOPE_AND_EVAL_METHODS.md](docs/FUTURE_SCOPE_AND_EVAL_METHODS.md)).
 
 ---
 
@@ -198,7 +294,7 @@ curl -X POST "https://multimodal-guardrail-1.onrender.com/evaluate" \
 | Backend | FastAPI, Uvicorn, Pydantic v2 | Async REST API & static SPA hosting |
 | Spatial Judge | Google Gemini Vision | Pixel-to-text spatial faithfulness verification |
 | Temporal Judge | Groq LPU + LangChain Groq | High-speed temporal consistency reasoning |
-| Vector Memory | ChromaDB + Gemini `text-embedding-004` | Sliding window + semantic memory with <150MB RAM footprint |
+| Vector Memory | ChromaDB + Gemini `gemini-embedding-001` | Sliding window + semantic memory with <150MB RAM footprint |
 | Audit & Policy | JSON-backed AuditStore | Runtime domain profiles & persistent evaluation history |
 | Deployment | Multi-stage Docker & Render | Single-container cloud deployment |
 
@@ -215,7 +311,9 @@ MultiModel-Guardrail/
 ├── LICENSE                   # MIT License
 ├── .env.example              # Environment variable template
 ├── docs/
-│   └── FUTURE_SCOPE_AND_EVAL_METHODS.md # Presentation architecture, evals & v3.0 roadmap
+│   ├── PROJECT_REPORT.md                  # Formal academic/engineering project report & architectures
+│   ├── COMPLETE_STUDY_GUIDE.md            # Deep-dive walkthrough & viva Q&A guide
+│   └── FUTURE_SCOPE_AND_EVAL_METHODS.md   # Presentation architecture, evals & v3.0 roadmap
 ├── app/
 │   ├── main.py               # FastAPI routes, API endpoints & SPA static serving
 │   ├── schemas.py            # Validated Pydantic models (Request/Response/Policy)
@@ -232,7 +330,7 @@ MultiModel-Guardrail/
 │       ├── services/api.js
 │       └── components/       # SingleFrameTab, VideoEvaluatorTab, MemoryInspectorTab, BenchmarkTab, AuditPolicyTab, ScoreGauge
 └── tests/
-    ├── fixtures/             # Real road/traffic/parking test images
+    ├── fixtures/             # Real road/traffic/parking images + demo_traffic_stream.webm video
     ├── test_dataset.py       # Curated spatial & temporal benchmark definitions
     ├── test_unit.py          # Pytest unit tests (veto gate, mappings, schemas)
     ├── test_api_unit.py      # Zero-dependency unittest API & logic test suite
